@@ -1,10 +1,12 @@
 #include "liquid.h"
 #include "board.h"
+#include "sprites.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
 static constexpr int W = LCD_W, H = LCD_H;
 static constexpr int MAX_BUBBLES = 12;
+static int bubbleCap = MAX_BUBBLES;
 
 static lv_obj_t *canvas;
 static uint16_t *fb;
@@ -21,6 +23,18 @@ struct Bubble {
   int16_t bx0, by0, bx1, by1;
 };
 static Bubble bubbles[MAX_BUBBLES];
+
+struct Actor {
+  Sprite sp;
+  bool swimmer;
+  int id;
+  float x, vx, ang, phase, depth;
+  bool drawn;
+  int16_t bx0, by0, bx1, by1;
+};
+static Actor floater{{}, false, 0}, swimmerA{{}, true, 0};
+static const float SWIM_SPEED[] = {0, 34, 26, 20, 7};
+
 
 static float sinLut[1024];
 static inline float fsin(float x) {
@@ -57,6 +71,7 @@ void liquidSetColors(uint32_t bg, uint32_t liquid) {
     prevTop = 0;
     prevBot = H - 1;
     for (auto &b : bubbles) b.drawn = false;
+    floater.drawn = swimmerA.drawn = false;
     lv_obj_invalidate(canvas);
   }
 }
@@ -77,6 +92,7 @@ void liquidReset() {
   amp = 14;
   speed = 1;
   for (auto &b : bubbles) b.alive = b.drawn = false;
+  floater.drawn = swimmerA.drawn = false;
   if (fb) {
     for (int i = 0; i < W * H; i++) fb[i] = colBg;
     prevTop = H;
@@ -155,6 +171,131 @@ static void drawBubble(Bubble &b) {
   }
 }
 
+
+static inline void paintPx(uint16_t *row, int x, int y) {
+  int yf = yFront[x];
+  if (y < yBack[x] && y < yf) row[x] = colBg;
+  else if (y < yf) row[x] = colBack;
+  else if (y < yf + 2) row[x] = colHi;
+  else row[x] = grad[y];
+}
+
+static void restoreActor(Actor &a) {
+  if (!a.drawn) return;
+  for (int y = max(0, (int)a.by0); y <= min(H - 1, (int)a.by1); y++) {
+    uint16_t *row = fb + y * W;
+    for (int x = max(0, (int)a.bx0); x <= min(W - 1, (int)a.bx1); x++) paintPx(row, x, y);
+  }
+}
+
+static void resetActor(Actor &a) {
+  a.x = W / 2 + random(-60, 60);
+  a.vx = (random(0, 2) ? 1 : -1) * (a.swimmer ? SWIM_SPEED[a.id] : 14.0f);
+  a.ang = 0;
+  a.phase = random(0, 628) / 100.0f;
+  a.drawn = false;
+}
+
+void liquidSetScene(uint8_t floaterId, uint8_t swimmerId) {
+  Actor *list[2] = {&floater, &swimmerA};
+  uint8_t ids[2] = {floaterId, swimmerId};
+  for (int i = 0; i < 2; i++) {
+    Actor &a = *list[i];
+    if (a.id == ids[i] && (ids[i] == 0 || a.sp.rgb)) continue;
+    if (fb) {
+      restoreActor(a);
+      if (a.drawn) invalidate(a.bx0, a.by0, a.bx1, a.by1);
+    }
+    spriteFree(a.sp);
+    a.id = ids[i];
+    if (a.id) spriteBuild(a.sp, a.swimmer, a.id);
+    resetActor(a);
+  }
+}
+
+void liquidSetBubbles(uint8_t maxBubbles) { bubbleCap = min<int>(maxBubbles, MAX_BUBBLES); }
+
+static void drawActor(Actor &a, float cx, float cy, float ang, bool flip, float sx, float sy, float alphaMul, bool above) {
+  const Sprite &sp = a.sp;
+  float c = cosf(ang), s = sinf(ang);
+  float off = fabsf(sp.ax - sp.w * 0.5f) * sx;
+  float ext = hypotf(sp.w * sx, sp.h * sy) * 0.5f + 2 + max(off, fabsf(sp.ay - sp.h * 0.5f) * sy);
+  int x0 = max(0, (int)(cx - ext)), x1 = min(W - 1, (int)(cx + ext));
+  int y0 = max(0, (int)(cy - ext)), y1 = min(H - 1, (int)(cy + ext));
+  int ox0 = a.bx0, oy0 = a.by0, ox1 = a.bx1, oy1 = a.by1;
+  bool had = a.drawn;
+  a.bx0 = x0; a.by0 = y0; a.bx1 = x1; a.by1 = y1;
+  a.drawn = true;
+  if (had) invalidate(min(x0, ox0), min(y0, oy0), max(x1, ox1), max(y1, oy1));
+  else invalidate(x0, y0, x1, y1);
+  for (int y = y0; y <= y1; y++) {
+    uint16_t *row = fb + y * W;
+    for (int x = x0; x <= x1; x++) {
+      int yf = yFront[x];
+      if (above ? y >= yf : y < yf + 2) continue;
+      float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+      float lx = (c * dx + s * dy) / sx, ly = (-s * dx + c * dy) / sy;
+      if (flip) lx = -lx;
+      int u = (int)floorf(sp.ax + lx), v = (int)floorf(sp.ay + ly);
+      if (u < 0 || v < 0 || u >= sp.w || v >= sp.h) continue;
+      int i = v * sp.w + u;
+      int al = (int)(sp.a[i] * alphaMul);
+      if (al < 12) continue;
+      row[x] = blend565(row[x], sp.rgb[i], (uint8_t)((al + 4) >> 3));
+    }
+  }
+}
+
+static void stepFloater(float dt, bool calm) {
+  Actor &a = floater;
+  if (!a.id || !a.sp.rgb) return;
+  float hw = a.sp.w * 0.32f;
+  a.x += a.vx * dt * (calm ? 0.3f : 1.0f);
+  a.phase += dt;
+  int xi = constrain((int)a.x, (int)hw + 1, W - (int)hw - 2);
+  float ym = yFront[xi], yl = yFront[xi - (int)hw], yr = yFront[xi + (int)hw];
+  float surf = 0.5f * ym + 0.25f * (yl + yr);
+  float dy = surf - H / 2, chord = sqrtf(max(0.0f, (float)(H / 2) * (H / 2) - dy * dy));
+  float lim = max(10.0f, chord - a.sp.w * 0.42f);
+  if (a.x > W / 2 + lim) { a.x = W / 2 + lim; a.vx = -fabsf(a.vx); }
+  if (a.x < W / 2 - lim) { a.x = W / 2 - lim; a.vx = fabsf(a.vx); }
+  float target = constrain(atan2f(yr - yl, 2 * hw), -0.5f, 0.5f);
+  a.ang += (target - a.ang) * min(1.0f, dt * 6);
+  if (surf < 24 || surf > H - 10) {
+    restoreActor(a);
+    if (a.drawn) { invalidate(a.bx0, a.by0, a.bx1, a.by1); a.drawn = false; }
+    return;
+  }
+  bool flip = (a.vx > 0) != a.sp.facesRight;
+  drawActor(a, a.x, surf, a.ang, flip, 1, 1, 1, true);
+}
+
+static void stepSwimmer(float dt, bool calm) {
+  Actor &a = swimmerA;
+  if (!a.id || !a.sp.rgb) return;
+  a.x += a.vx * dt * (calm ? 0.4f : 1.0f);
+  a.phase += dt * (a.id == 4 ? 2.2f : 1.0f);
+  int xi = constrain((int)a.x, 1, W - 2);
+  float surf = yFront[xi];
+  float bob = a.id == 4 ? 16 * fsin(a.phase * 0.5f) : 9 * fsin(a.phase * 0.8f);
+  float cy = surf + a.sp.h * 0.5f + 16 + (a.id == 4 ? 26 : 22) + bob;
+  float dy = cy - H / 2, chord = sqrtf(max(0.0f, (float)(H / 2) * (H / 2) - dy * dy));
+  float lim = max(10.0f, chord - a.sp.w * 0.55f);
+  if (a.x > W / 2 + lim) { a.x = W / 2 + lim; a.vx = -fabsf(a.vx); }
+  if (a.x < W / 2 - lim) { a.x = W / 2 - lim; a.vx = fabsf(a.vx); }
+  float fade = constrain((H - 8 - (cy + a.sp.h * 0.5f)) / 30.0f, 0.0f, 1.0f);
+  if (fade <= 0) {
+    restoreActor(a);
+    if (a.drawn) { invalidate(a.bx0, a.by0, a.bx1, a.by1); a.drawn = false; }
+    return;
+  }
+  bool flip = a.id == 4 ? false : (a.vx > 0) != a.sp.facesRight;
+  float ang = a.id == 4 ? 0.12f * fsin(a.phase * 0.5f) : 0.12f * fsin(a.phase * 0.8f + 1.5f);
+  if (a.id != 4 && flip) ang = -ang;
+  float sy = a.id == 4 ? 1.0f + 0.09f * fsin(a.phase * 3.0f) : 1.0f;
+  drawActor(a, a.x, cy, ang, flip, a.id == 4 ? 1.0f / sy : 1.0f, sy, fade * 0.92f, false);
+}
+
 uint32_t liquidUs;
 void liquidStep(float level, float dt, bool calm) {
   if (!fb) return;
@@ -200,9 +341,12 @@ void liquidStep(float level, float dt, bool calm) {
     }
   }
   if (from <= to) invalidate(0, from, W - 1, to);
+  restoreActor(swimmerA);
+  restoreActor(floater);
+  stepSwimmer(dt, calm);
 
   int surfaceY = (int)base;
-  int want = surfaceY >= H ? 0 : (int)(MAX_BUBBLES * min(1.0f, (H - surfaceY) / 260.0f + 0.25f));
+  int want = surfaceY >= H ? 0 : (int)(bubbleCap * min(1.0f, (H - surfaceY) / 260.0f + 0.25f));
   int alive = 0;
   for (auto &b : bubbles) alive += b.alive;
   for (auto &b : bubbles) {
@@ -231,5 +375,6 @@ void liquidStep(float level, float dt, bool calm) {
     }
     if (b.y - b.r < H) drawBubble(b);
   }
+  stepFloater(dt, calm);
   liquidUs += micros() - t0;
 }

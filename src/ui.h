@@ -10,6 +10,8 @@ void uiActivity();
 void uiApplyTheme();
 void uiApplyPresets();
 void uiApplyLock();
+void uiApplyScene();
+uint32_t uiNextEventMs();
 void uiRefreshStatus();
 void uiToast(const String &text, uint32_t ms = 5000);
 

@@ -3,6 +3,7 @@
 #include "hal.h"
 #include "liquid.h"
 #include "net.h"
+#include "power.h"
 #include "settings.h"
 #include <lvgl.h>
 
@@ -226,6 +227,13 @@ static void buildPinPad() {
 }
 
 static lv_obj_t *qs, *qsSound, *qsVol, *qsBright, *qsBatPct, *qsLock, *netView, *netInfo;
+static lv_obj_t *overlays[6], *accentBtn[12], *accentSw[3];
+static int overlayN, accentN, accentSwN;
+static bool overlayOpen() {
+  for (int i = 0; i < overlayN; i++)
+    if (!lv_obj_has_flag(overlays[i], LV_OBJ_FLAG_HIDDEN)) return true;
+  return false;
+}
 
 static void qsClose(lv_event_t *) {
   settingsSave();
@@ -276,10 +284,11 @@ static lv_obj_t *qsSlider(lv_obj_t *parent, int min, int max) {
   return sl;
 }
 
-static lv_obj_t *pillButton(lv_obj_t *parent, const char *text, bool filled, lv_event_cb_t cb) {
+static lv_obj_t *pillButton(lv_obj_t *parent, const char *text, bool filled, lv_event_cb_t cb, int w = 150) {
   lv_obj_t *b = lv_button_create(parent);
   lv_obj_remove_style_all(b);
-  lv_obj_set_size(b, 150, 50);
+  lv_obj_set_size(b, w, 50);
+  if (filled && accentN < 12) accentBtn[accentN++] = b;
   lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(b, filled ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   lv_obj_set_style_bg_color(b, lv_color_hex(0x3FA9FF), 0);
@@ -296,35 +305,226 @@ static lv_obj_t *pillButton(lv_obj_t *parent, const char *text, bool filled, lv_
   return b;
 }
 
-static void netOpen(lv_event_t *) {
+static lv_obj_t *netSwitch, *scanView, *scanList, *scanMsg, *passView, *passTitle, *passTa, *passKb, *powerView, *powerBtn[3], *powerDesc, *powerAuto;
+static NetScanItem scanItems[12];
+static bool scanning;
+static char joinSsid[33];
+
+static lv_obj_t *makeOverlay() {
+  lv_obj_t *o = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(o);
+  lv_obj_set_size(o, LCD_W, LCD_H);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+  lv_obj_add_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE));
+  lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(o, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(o, 12, 0);
+  if (overlayN < 6) overlays[overlayN++] = o;
+  return o;
+}
+
+static lv_obj_t *heading(lv_obj_t *p, const char *t) {
+  lv_obj_t *l = lv_label_create(p);
+  lv_obj_set_style_text_font(l, &font_start, 0);
+  lv_obj_set_style_text_color(l, lv_color_white(), 0);
+  lv_label_set_text(l, t);
+  return l;
+}
+
+static lv_obj_t *infoLabel(lv_obj_t *p, const char *t) {
+  lv_obj_t *l = lv_label_create(p);
+  lv_obj_set_style_text_font(l, &font_status, 0);
+  lv_obj_set_style_text_color(l, lv_color_white(), 0);
+  lv_obj_set_style_text_opa(l, LV_OPA_80, 0);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_line_space(l, 6, 0);
+  lv_label_set_text(l, t);
+  return l;
+}
+
+static lv_obj_t *buttonRow(lv_obj_t *p, int w) {
+  lv_obj_t *r = lv_obj_create(p);
+  lv_obj_remove_style_all(r);
+  lv_obj_set_size(r, w, 56);
+  lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(r, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(r, 10, 0);
+  return r;
+}
+
+static void hide(lv_obj_t *o) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
+static void reveal(lv_obj_t *o) { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); }
+
+static void netPaint() {
   lv_label_set_text(netInfo, netInfoText().c_str());
-  lv_obj_remove_flag(netView, LV_OBJ_FLAG_HIDDEN);
+  if (settings.netEnabled) lv_obj_add_state(netSwitch, LV_STATE_CHECKED);
+  else lv_obj_remove_state(netSwitch, LV_STATE_CHECKED);
+}
+
+static void netOpen(lv_event_t *) {
+  netPaint();
+  reveal(netView);
+}
+
+static void scanFill(int n) {
+  lv_obj_clean(scanList);
+  if (n <= 0) {
+    lv_label_set_text(scanMsg, "No networks found");
+    reveal(scanMsg);
+    return;
+  }
+  hide(scanMsg);
+  for (int i = 0; i < n; i++) {
+    char txt[48];
+    snprintf(txt, sizeof(txt), scanItems[i].secure ? "%s" : "%s (open)", scanItems[i].ssid);
+    lv_obj_t *b = lv_list_add_button(scanList, nullptr, txt);
+    lv_obj_set_style_bg_opa(b, LV_OPA_20, 0);
+    lv_obj_set_style_bg_color(b, lv_color_white(), 0);
+    lv_obj_set_style_radius(b, 16, 0);
+    lv_obj_set_style_border_width(b, 0, 0);
+    lv_obj_set_style_text_color(b, lv_color_white(), 0);
+    lv_obj_set_style_text_font(b, &font_status, 0);
+    lv_label_set_long_mode(lv_obj_get_child(b, 0), LV_LABEL_LONG_DOT);
+    lv_obj_add_event_cb(b, [](lv_event_t *e) {
+      const NetScanItem &it = scanItems[(intptr_t)lv_event_get_user_data(e)];
+      strlcpy(joinSsid, it.ssid, sizeof(joinSsid));
+      if (!it.secure) {
+        netJoin(joinSsid, "");
+        hide(scanView);
+        uiToast(String("Joining ") + joinSsid);
+        return;
+      }
+      lv_label_set_text(passTitle, joinSsid);
+      lv_textarea_set_text(passTa, "");
+      reveal(passView);
+    }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+  }
+}
+
+static void scanBegin() {
+  if (!netRadioOn()) {
+    lv_obj_clean(scanList);
+    lv_label_set_text(scanMsg, "Turn Wi-Fi on first");
+    reveal(scanMsg);
+    return;
+  }
+  lv_obj_clean(scanList);
+  lv_label_set_text(scanMsg, "Scanning...");
+  reveal(scanMsg);
+  netScanStart();
+  scanning = true;
 }
 
 static void buildNetworkView() {
-  netView = lv_obj_create(lv_layer_top());
-  lv_obj_remove_style_all(netView);
-  lv_obj_set_size(netView, LCD_W, LCD_H);
-  lv_obj_set_style_bg_opa(netView, LV_OPA_COVER, 0);
-  lv_obj_add_flag(netView, (lv_obj_flag_t)(LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE));
-  lv_obj_set_flex_flow(netView, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(netView, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_row(netView, 22, 0);
-  lv_obj_t *title = lv_label_create(netView);
-  lv_obj_set_style_text_font(title, &font_start, 0);
-  lv_obj_set_style_text_color(title, lv_color_white(), 0);
-  lv_label_set_text(title, "Network");
-  netInfo = lv_label_create(netView);
-  lv_obj_set_style_text_font(netInfo, &font_status, 0);
-  lv_obj_set_style_text_color(netInfo, lv_color_white(), 0);
-  lv_obj_set_style_text_opa(netInfo, LV_OPA_80, 0);
-  lv_obj_set_style_text_align(netInfo, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_line_space(netInfo, 6, 0);
-  pillButton(netView, "Back", true, [](lv_event_t *) { lv_obj_add_flag(netView, LV_OBJ_FLAG_HIDDEN); });
+  netView = makeOverlay();
+  heading(netView, "Wi-Fi");
+  lv_obj_t *row = qsRow(netView, "Wi-Fi on");
+  netSwitch = qsSwitch(row);
+  accentSw[accentSwN++] = netSwitch;
+  lv_obj_add_event_cb(netSwitch, [](lv_event_t *) {
+    netSetEnabled(lv_obj_has_state(netSwitch, LV_STATE_CHECKED));
+    lv_label_set_text(netInfo, netInfoText().c_str());
+  }, LV_EVENT_VALUE_CHANGED, nullptr);
+  netInfo = infoLabel(netView, "");
+  lv_obj_t *r = buttonRow(netView, 330);
+  pillButton(r, "Join", false, [](lv_event_t *) {
+    reveal(scanView);
+    scanBegin();
+  }, 110);
+  pillButton(r, "Wake", false, [](lv_event_t *) {
+    netWake();
+    netPaint();
+  }, 110);
+  pillButton(r, "Back", true, [](lv_event_t *) { hide(netView); }, 100);
+
+  scanView = makeOverlay();
+  heading(scanView, "Join Wi-Fi");
+  scanMsg = infoLabel(scanView, "Scanning...");
+  scanList = lv_list_create(scanView);
+  lv_obj_set_size(scanList, 310, 190);
+  lv_obj_set_style_bg_opa(scanList, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(scanList, 0, 0);
+  lv_obj_set_style_pad_all(scanList, 0, 0);
+  lv_obj_set_style_pad_row(scanList, 6, 0);
+  r = buttonRow(scanView, 310);
+  pillButton(r, "Rescan", false, [](lv_event_t *) { scanBegin(); }, 140);
+  pillButton(r, "Back", true, [](lv_event_t *) { hide(scanView); }, 140);
+
+  passView = makeOverlay();
+  lv_obj_set_layout(passView, LV_LAYOUT_NONE);
+  passTitle = infoLabel(passView, "");
+  lv_obj_set_width(passTitle, 240);
+  lv_label_set_long_mode(passTitle, LV_LABEL_LONG_DOT);
+  lv_obj_align(passTitle, LV_ALIGN_TOP_MID, 0, 38);
+  passTa = lv_textarea_create(passView);
+  lv_textarea_set_one_line(passTa, true);
+  lv_textarea_set_password_mode(passTa, true);
+  lv_textarea_set_placeholder_text(passTa, "Password");
+  lv_textarea_set_max_length(passTa, 63);
+  lv_obj_set_size(passTa, 300, 44);
+  lv_obj_set_style_text_font(passTa, &font_status, 0);
+  lv_obj_align(passTa, LV_ALIGN_TOP_MID, 0, 74);
+  passKb = lv_keyboard_create(passView);
+  lv_obj_set_size(passKb, 330, 240);
+  lv_obj_align(passKb, LV_ALIGN_TOP_MID, 0, 130);
+  lv_obj_set_style_text_font(passKb, &lv_font_montserrat_16, LV_PART_ITEMS);
+  lv_obj_set_style_bg_opa(passKb, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_pad_all(passKb, 0, 0);
+  lv_keyboard_set_textarea(passKb, passTa);
+  lv_obj_add_event_cb(passKb, [](lv_event_t *) {
+    netJoin(joinSsid, lv_textarea_get_text(passTa));
+    lv_textarea_set_text(passTa, "");
+    hide(passView);
+    hide(scanView);
+    uiToast(String("Joining ") + joinSsid);
+  }, LV_EVENT_READY, nullptr);
+  lv_obj_add_event_cb(passKb, [](lv_event_t *) { hide(passView); }, LV_EVENT_CANCEL, nullptr);
+}
+
+static const char *const MODE_DESC[] = {"Full speed and\nsmoothest animation", "Slower animation, dimmer\nscreen, Wi-Fi naps", "Screen off while timing,\nWi-Fi off. Longest life"};
+
+static void powerPaint() {
+  for (int i = 0; i < 3; i++) {
+    bool on = settings.powerMode == i;
+    lv_obj_set_style_bg_opa(powerBtn[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_color(powerBtn[i], C(settings.theme.accent), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(powerBtn[i], 0), on && luminance(settings.theme.accent) > 0.62f ? C(settings.theme.bg) : lv_color_white(), 0);
+  }
+  lv_label_set_text(powerDesc, MODE_DESC[settings.powerMode]);
+  if (settings.autoSaver) lv_obj_add_state(powerAuto, LV_STATE_CHECKED);
+  else lv_obj_remove_state(powerAuto, LV_STATE_CHECKED);
+}
+
+static void buildPowerView() {
+  powerView = makeOverlay();
+  lv_obj_set_style_pad_row(powerView, 8, 0);
+  heading(powerView, "Power mode");
+  static const char *names[] = {"Normal", "Battery saver", "Ultra low power"};
+  for (int i = 0; i < 3; i++) {
+    powerBtn[i] = pillButton(powerView, names[i], false, [](lv_event_t *e) {
+      settings.powerMode = (uint8_t)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target_obj(e));
+      settingsSave();
+      powerApply();
+      powerPaint();
+    }, 250);
+    lv_obj_set_height(powerBtn[i], 44);
+    lv_obj_set_user_data(powerBtn[i], (void *)(intptr_t)i);
+  }
+  powerDesc = infoLabel(powerView, "");
+  lv_obj_t *row = qsRow(powerView, "Auto saver at 20%");
+  powerAuto = qsSwitch(row);
+  accentSw[accentSwN++] = powerAuto;
+  lv_obj_add_event_cb(powerAuto, [](lv_event_t *) {
+    settings.autoSaver = lv_obj_has_state(powerAuto, LV_STATE_CHECKED);
+    settingsSave();
+    powerApply();
+  }, LV_EVENT_VALUE_CHANGED, nullptr);
+  pillButton(powerView, "Back", true, [](lv_event_t *) { hide(powerView); }, 140);
 }
 
 static void buildQuickSettings() {
   qs = lv_obj_create(lv_layer_top());
+  overlays[overlayN++] = qs;
   lv_obj_remove_style_all(qs);
   lv_obj_set_size(qs, LCD_W, LCD_H);
   lv_obj_set_style_bg_opa(qs, LV_OPA_COVER, 0);
@@ -348,7 +548,7 @@ static void buildQuickSettings() {
   qsBright = qsSlider(qs, 5, 255);
   lv_obj_add_event_cb(qsBright, [](lv_event_t *) {
     settings.brightness = lv_slider_get_value(qsBright);
-    halSetBrightness(settings.brightness);
+    halSetBrightness(powerBrightness());
   }, LV_EVENT_VALUE_CHANGED, nullptr);
 
   row = qsRow(qs, "Battery as %");
@@ -374,13 +574,16 @@ static void buildQuickSettings() {
 
   lv_obj_t *btns = lv_obj_create(qs);
   lv_obj_remove_style_all(btns);
-  lv_obj_set_size(btns, 310, 56);
+  lv_obj_set_size(btns, 330, 56);
   lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(btns, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(btns, 10, 0);
-  pillButton(btns, "Network", false, netOpen);
-  lv_obj_t *done = pillButton(btns, "Done", true, qsClose);
-  lv_obj_set_user_data(qs, done);
+  pillButton(btns, "Wi-Fi", false, netOpen, 100);
+  pillButton(btns, "Power", false, [](lv_event_t *) {
+    powerPaint();
+    reveal(powerView);
+  }, 100);
+  pillButton(btns, "Done", true, qsClose, 100);
 }
 
 static lv_obj_t *sbBat;
@@ -470,11 +673,11 @@ void uiRefreshStatus() {
       int h = lt.tm_hour % 12;
       snprintf(buf, sizeof(buf), "%d:%02d %s", h ? h : 12, lt.tm_min, lt.tm_hour < 12 ? "am" : "pm");
     }
-    lv_label_set_text(sbTime, buf);
+    if (strcmp(lv_label_get_text(sbTime), buf)) lv_label_set_text(sbTime, buf);
     static const char *wd[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
     static const char *mo[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     snprintf(buf, sizeof(buf), "%s %d %s", wd[lt.tm_wday], lt.tm_mday, mo[lt.tm_mon]);
-    lv_label_set_text(sbDate, buf);
+    if (strcmp(lv_label_get_text(sbDate), buf)) lv_label_set_text(sbDate, buf);
   } else {
     lv_label_set_text(sbTime, "--:--");
     lv_label_set_text(sbDate, "");
@@ -1044,6 +1247,8 @@ uint32_t uiRemaining() {
 }
 uint32_t uiTotal() { return totalMs / 1000; }
 
+void uiApplyScene() { liquidSetScene(settings.floater, settings.swimmer); }
+
 void uiApplyTheme() {
   const Theme &t = settings.theme;
   lv_obj_set_style_bg_color(scrPick, C(t.bg), 0);
@@ -1062,22 +1267,22 @@ void uiApplyTheme() {
   lv_obj_set_style_bg_color(startBtn, C(t.accent), LV_STATE_PRESSED);
   lv_obj_set_style_text_color(startLbl, luminance(t.accent) > 0.62f ? C(t.bg) : lv_color_white(), 0);
   lv_obj_set_style_text_color(sbCharge, C(t.bg), 0);
-  liquidSetColors(t.bg, t.liquid);
-  lv_obj_set_style_bg_color(qs, C(t.bg), 0);
-  lv_obj_set_style_bg_color(netView, C(t.bg), 0);
+  liquidSetColors(t.bg, powerColour(t.liquid));
+  for (int i = 0; i < overlayN; i++) lv_obj_set_style_bg_color(overlays[i], C(t.bg), 0);
   lv_obj_set_style_bg_color(pinView, C(t.bg), 0);
-  lv_obj_t *back = lv_obj_get_child(netView, 2);
-  lv_obj_set_style_bg_color(back, C(t.accent), 0);
-  lv_obj_set_style_text_color(lv_obj_get_child(back, 0), luminance(t.accent) > 0.62f ? C(t.bg) : lv_color_white(), 0);
-  lv_obj_t *done = (lv_obj_t *)lv_obj_get_user_data(qs);
-  lv_obj_set_style_bg_color(done, C(t.accent), 0);
-  lv_obj_set_style_text_color(lv_obj_get_child(done, 0), luminance(t.accent) > 0.62f ? C(t.bg) : lv_color_white(), 0);
+  for (int i = 0; i < accentN; i++) {
+    lv_obj_set_style_bg_color(accentBtn[i], C(t.accent), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(accentBtn[i], 0), luminance(t.accent) > 0.62f ? C(t.bg) : lv_color_white(), 0);
+  }
+  lv_obj_set_style_bg_color(passKb, lv_color_hex(0x30343C), LV_PART_ITEMS);
+  lv_obj_set_style_bg_color(passKb, C(t.accent), LV_PART_ITEMS | LV_STATE_CHECKED);
   for (lv_obj_t *o : {qsVol, qsBright}) {
     lv_obj_set_style_bg_color(o, C(t.accent), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(o, lv_color_white(), LV_PART_KNOB);
     lv_obj_set_style_bg_color(o, lv_color_hex(0x30343C), LV_PART_MAIN);
   }
   for (lv_obj_t *o : {qsSound, qsBatPct, qsLock}) lv_obj_set_style_bg_color(o, C(t.accent), LV_PART_INDICATOR | LV_STATE_CHECKED);
+  for (int i = 0; i < accentSwN; i++) lv_obj_set_style_bg_color(accentSw[i], C(t.accent), LV_PART_INDICATOR | LV_STATE_CHECKED);
 }
 
 void uiInit() {
@@ -1087,11 +1292,13 @@ void uiInit() {
   buildRun();
   buildQuickSettings();
   buildNetworkView();
+  buildPowerView();
   buildPinPad();
   buildStatusBar();
   buildToast();
   uiApplyPresets();
   uiApplyTheme();
+  uiApplyScene();
   uiRefreshStatus();
   lv_screen_load(scrPick);
 }
@@ -1132,7 +1339,7 @@ static void handleButtons() {
   }
 }
 
-static uint32_t screenOffAt;
+static uint32_t screenOffAt, lastNetView;
 
 void uiActivity() { lv_display_trigger_activity(nullptr); }
 
@@ -1140,10 +1347,12 @@ static void managePower(uint32_t now) {
   bool timerActive = state == TimerState::Running || state == TimerState::Paused;
   if (flashUntil || audioAlarmPlaying()) uiActivity();
   uint32_t idle = lv_display_get_inactive_time(nullptr);
+  powerTick(halScreenOn(), halScreenOn() && state != TimerState::Idle, idle);
 
   if (!halScreenOn()) {
     if (!screenOffAt) screenOffAt = now;
-    if (!timerActive && settings.sleepSecs && now - screenOffAt >= settings.sleepSecs * 1000UL) {
+    uint16_t sleepS = powerSleepSecs();
+    if (!timerActive && sleepS && now - screenOffAt >= sleepS * 1000UL) {
       settingsSave();
       halDeepSleep();
     }
@@ -1151,21 +1360,40 @@ static void managePower(uint32_t now) {
   }
   screenOffAt = 0;
 
-  bool wantDim = settings.dimSecs && idle >= settings.dimSecs * 1000UL;
-  halDim(wantDim);
-  if (!timerActive && settings.offSecs && idle >= max<uint32_t>(settings.offSecs, settings.dimSecs) * 1000UL) {
+  uint16_t dimS = powerDimSecs(), offS = powerOffSecs(), runOff = powerProfile().runOffSecs;
+  halDim(dimS && idle >= dimS * 1000UL);
+  bool idleOff = !timerActive && offS && idle >= max<uint32_t>(offS, dimS) * 1000UL;
+  bool runningOff = state == TimerState::Running && runOff && idle >= runOff * 1000UL;
+  if (idleOff || runningOff) {
     halScreen(false);
     screenOffAt = now;
   }
+}
+
+uint32_t uiNextEventMs() {
+  if (state != TimerState::Running) return UINT32_MAX;
+  uint32_t now = millis();
+  return endAt > now ? endAt - now : 0;
 }
 
 void uiTick() {
   uint32_t now = millis();
   handleButtons();
   managePower(now);
-  if (now - lastStatus >= 1000) {
+  if (halScreenOn() && now - lastStatus >= 3000) {
     lastStatus = now;
     uiRefreshStatus();
+  }
+  if (halScreenOn() && !lv_obj_has_flag(netView, LV_OBJ_FLAG_HIDDEN) && now - lastNetView >= 1000) {
+    lastNetView = now;
+    lv_label_set_text(netInfo, netInfoText().c_str());
+  }
+  if (scanning) {
+    int n = netScanPoll(scanItems, 12);
+    if (n >= 0) {
+      scanning = false;
+      scanFill(n);
+    }
   }
   if (toastUntil && (int32_t)(now - toastUntil) > 0) {
     toastUntil = 0;
@@ -1192,12 +1420,19 @@ void uiTick() {
     }
     if (remainMs == 0) finish();
   }
-  if (!lv_obj_has_flag(qs, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(netView, LV_OBJ_FLAG_HIDDEN)) {
+  if (!halScreenOn() || overlayOpen()) {
     lastFrame = now;
-  } else if (now - lastFrame >= 30) {
+    return;
+  }
+  bool alerting = flashUntil || audioAlarmPlaying();
+  bool calm = state == TimerState::Paused || (state == TimerState::Done && !alerting);
+  uint32_t frameMs = powerProfile().frameMs;
+  if (state == TimerState::Paused) frameMs *= 2;
+  else if (calm) frameMs = max<uint32_t>(frameMs * 3, 100);
+  if (now - lastFrame >= frameMs) {
     float dt = (now - lastFrame) / 1000.0f;
     lastFrame = now;
     float level = state == TimerState::Done ? 1.0f : 1.0f - (float)remainMs / totalMs;
-    liquidStep(level, dt, state == TimerState::Paused);
+    liquidStep(level, dt, calm);
   }
 }
