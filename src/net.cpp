@@ -1,5 +1,6 @@
 #include "net.h"
 #include "hal.h"
+#include "power.h"
 #include "settings.h"
 #include "ui.h"
 #include "web_page.h"
@@ -17,14 +18,21 @@ static const char *AP_PASS = "licwidtimer";
 static bool apOn, mdnsOn;
 static uint32_t lostSince, connectStarted;
 static volatile bool ntpSynced;
-static bool wantReconnect;
+static bool wantReconnect, radioOn, powerSleeping;
+static uint8_t pendingNet;  // 1 = start radio, 2 = stop radio (applied after the HTTP reply is sent)
+static uint32_t lastUse;
+static inline void used() { lastUse = millis(); }
 
 bool netConnected() { return WiFi.status() == WL_CONNECTED; }
 bool netTimeValid() { return time(nullptr) > 1700000000; }
 
 String netInfoText() {
+  if (!settings.netEnabled) return "Wi-Fi is off";
+  if (powerSleeping) return "Wi-Fi is asleep to save power";
+  if (!radioOn) return "Wi-Fi is off";
   if (netConnected())
     return "Wi-Fi: " + WiFi.SSID() + "\nhttp://" + WiFi.localIP().toString() + "\nhttp://" + settings.hostname + ".local";
+  if (settings.wifiSsid.length() && !apOn) return "Connecting to\n" + settings.wifiSsid + "...";
   return "Join Wi-Fi \"" + apName + "\"\npassword: " + AP_PASS + "\nthen open http://192.168.4.1";
 }
 
@@ -55,6 +63,109 @@ static void connectSta() {
   Serial.printf("Connecting to %s\n", settings.wifiSsid.c_str());
 }
 
+bool netRadioOn() { return radioOn; }
+
+NetState netState() {
+  if (!settings.netEnabled) return NetState::Off;
+  if (!radioOn) return powerSleeping ? NetState::Sleeping : NetState::Off;
+  if (netConnected()) return NetState::Connected;
+  if (apOn && !settings.wifiSsid.length()) return NetState::Setup;
+  return NetState::Connecting;
+}
+
+void netApplyPower() {
+  if (!radioOn) return;
+  bool low = powerMode() != PowerMode::Normal;
+  WiFi.setSleep(low ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
+  WiFi.setTxPower(powerMode() == PowerMode::Ultra ? WIFI_POWER_8_5dBm : low ? WIFI_POWER_11dBm : WIFI_POWER_19_5dBm);
+}
+
+static void radioStart() {
+  if (radioOn) return;
+  radioOn = true;
+  powerSleeping = false;
+  used();
+  lostSince = 0;
+  if (settings.wifiSsid.length()) {
+    WiFi.mode(WIFI_STA);
+    connectSta();
+  } else {
+    startAp();
+  }
+  server.begin();
+  netApplyPower();
+}
+
+static void radioStop() {
+  if (!radioOn) return;
+  server.stop();
+  if (mdnsOn) {
+    MDNS.end();
+    mdnsOn = false;
+  }
+  if (apOn) {
+    dns.stop();
+    apOn = false;
+  }
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  radioOn = false;
+  Serial.println("Wi-Fi radio off");
+}
+
+void netSetEnabled(bool on) {
+  settings.netEnabled = on;
+  settingsSave();
+  if (on) radioStart();
+  else {
+    powerSleeping = false;
+    radioStop();
+  }
+}
+
+void netWake() {
+  if (!settings.netEnabled) return;
+  powerSleeping = false;
+  radioStart();
+}
+
+void netScanStart() {
+  if (!radioOn) return;
+  used();
+  WiFi.scanDelete();
+  WiFi.scanNetworks(true);
+}
+
+int netScanPoll(NetScanItem *out, int max) {
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return -1;
+  if (n == WIFI_SCAN_FAILED) return 0;
+  int count = 0;
+  for (int i = 0; i < n && count < max; i++) {
+    String ssid = WiFi.SSID(i);
+    if (!ssid.length()) continue;
+    bool dup = false;
+    for (int j = 0; j < count; j++) dup |= ssid == out[j].ssid;
+    if (dup) continue;
+    strlcpy(out[count].ssid, ssid.c_str(), sizeof(out[count].ssid));
+    out[count].rssi = WiFi.RSSI(i);
+    out[count].secure = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+    count++;
+  }
+  WiFi.scanDelete();
+  for (int i = 1; i < count; i++)
+    for (int j = i; j > 0 && out[j].rssi > out[j - 1].rssi; j--) std::swap(out[j], out[j - 1]);
+  return count;
+}
+
+void netJoin(const String &ssid, const String &pass) {
+  settings.wifiSsid = ssid;
+  settings.wifiPass = pass;
+  settingsSave();
+  wantReconnect = true;
+  used();
+}
+
 void netApplyTime() {
   setenv("TZ", settings.tz.c_str(), 1);
   tzset();
@@ -82,9 +193,13 @@ static void statusJson(JsonObject doc) {
   doc["timer"] = names[(int)uiTimerState()];
   doc["remaining"] = uiRemaining();
   doc["total"] = uiTotal();
+  static const char *nets[] = {"off", "sleeping", "setup", "connecting", "connected"};
+  doc["net"] = nets[(int)netState()];
+  doc["mode"] = (int)powerMode();
 }
 
 static void handleGetSettings() {
+  used();
   JsonDocument doc;
   settingsToJson(doc);
   statusJson(doc["status"].to<JsonObject>());
@@ -107,7 +222,10 @@ void netApplySettings(JsonDocument &doc) {
   if (ch & CH_THEME) uiApplyTheme();
   if (ch & CH_PRESETS) uiApplyPresets();
   if (ch & CH_LOCK) uiApplyLock();
-  if (ch & CH_BRIGHT) halSetBrightness(settings.brightness);
+  if (ch & CH_BRIGHT) halSetBrightness(powerBrightness());
+  if (ch & CH_SCENE) uiApplyScene();
+  if (ch & CH_MODE) powerApply();
+  if (ch & CH_NET) pendingNet = settings.netEnabled ? 1 : 2;
   if (ch & (CH_TIME | CH_CLOCK)) {
     netApplyTime();
     uiRefreshStatus();
@@ -120,6 +238,7 @@ void netApplySettings(JsonDocument &doc) {
 }
 
 static void handlePostSettings() {
+  used();
   JsonDocument doc;
   if (!parseBody(doc)) return;
   netApplySettings(doc);
@@ -127,12 +246,14 @@ static void handlePostSettings() {
 }
 
 static void handleStatus() {
+  used();
   JsonDocument doc;
   statusJson(doc.to<JsonObject>());
   sendJson(doc);
 }
 
 static void handleScan() {
+  used();
   int n = WiFi.scanComplete();
   JsonDocument doc;
   if (n == WIFI_SCAN_FAILED) {
@@ -163,6 +284,7 @@ static void handleScan() {
 }
 
 static void handleSetTime() {
+  used();
   JsonDocument doc;
   if (!parseBody(doc)) return;
   long long epoch = doc["epoch"] | 0LL;
@@ -178,6 +300,7 @@ static void handleSetTime() {
 }
 
 static void handleTimer() {
+  used();
   JsonDocument doc;
   if (!parseBody(doc)) return;
   String action = doc["action"] | "";
@@ -189,9 +312,16 @@ static void handleTimer() {
   handleStatus();
 }
 
-static void handleRoot() {
+static void sendPage(const char *body, const char *script) {
+  used();
   server.sendHeader("Cache-Control", "no-cache");
-  server.send_P(200, "text/html", WEB_PAGE);
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/html", "");
+  server.sendContent_P(WEB_HEAD);
+  server.sendContent_P(body);
+  server.sendContent_P(WEB_TAIL);
+  server.sendContent_P(script);
+  server.sendContent("");
 }
 
 static void handleNotFound() {
@@ -214,14 +344,12 @@ void netInit() {
   setenv("TZ", settings.tz.c_str(), 1);
   tzset();
 
-  if (settings.wifiSsid.length()) {
-    WiFi.mode(WIFI_STA);
-    connectSta();
-  } else {
-    startAp();
-  }
-
-  server.on("/", HTTP_GET, handleRoot);
+  server.on("/", HTTP_GET, [] { sendPage(PAGE_TIMER_BODY, PAGE_TIMER_JS); });
+  server.on("/look", HTTP_GET, [] { sendPage(PAGE_LOOK_BODY, PAGE_LOOK_JS); });
+  server.on("/device", HTTP_GET, [] { sendPage(PAGE_DEVICE_BODY, PAGE_DEVICE_JS); });
+  server.on("/power", HTTP_GET, [] { sendPage(PAGE_POWER_BODY, PAGE_POWER_JS); });
+  server.on("/network", HTTP_GET, [] { sendPage(PAGE_NET_BODY, PAGE_NET_JS); });
+  server.on("/time", HTTP_GET, [] { sendPage(PAGE_TIME_BODY, PAGE_TIME_JS); });
   server.on("/api/settings", HTTP_GET, handleGetSettings);
   server.on("/api/settings", HTTP_POST, handlePostSettings);
   server.on("/api/status", HTTP_GET, handleStatus);
@@ -238,10 +366,21 @@ void netInit() {
     ESP.restart();
   });
   server.onNotFound(handleNotFound);
-  server.begin();
+  if (settings.netEnabled) radioStart();
+  else WiFi.mode(WIFI_OFF);
 }
 
 void netLoop() {
+  if (pendingNet) {
+    bool on = pendingNet == 1;
+    pendingNet = 0;
+    if (on) radioStart();
+    else {
+      powerSleeping = false;
+      radioStop();
+    }
+  }
+  if (!radioOn) return;
   server.handleClient();
   if (apOn) dns.processNextRequest();
 
@@ -260,6 +399,14 @@ void netLoop() {
     lostSince = 0;
   }
   if (up && apOn && WiFi.softAPgetStationNum() == 0) stopAp();
+  if (apOn && WiFi.softAPgetStationNum() > 0) used();
+  uint32_t idleLimit = powerProfile().wifiIdleSecs;
+  if (idleLimit && !powerOnUsb() && millis() - lastUse > idleLimit * 1000UL) {
+    powerSleeping = true;
+    radioStop();
+    wasUp = false;
+    return;
+  }
   if (!up) {
     if (!lostSince) lostSince = millis();
     if (!apOn && millis() - lostSince > 20000) startAp();

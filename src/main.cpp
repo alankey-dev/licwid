@@ -3,6 +3,7 @@
 #include <sys/time.h>
 #include "hal.h"
 #include "net.h"
+#include "power.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -66,6 +67,7 @@ static void handleSerial() {
                     (unsigned long)uiRemaining(), bt.percent, bt.charging, netConnected(),
                     (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getFreePsram());
       Serial.printf("screen=%d dimmed=%d inactive=%lums\n", halScreenOn(), halDimmed(), (unsigned long)lv_display_get_inactive_time(nullptr));
+      Serial.printf("mode=%s cpu=%uMHz net=%d\n", powerProfile().name, (unsigned)getCpuFrequencyMhz(), (int)netState());
       Serial.println(netInfoText());
     }
   }
@@ -91,6 +93,7 @@ void setup() {
   settingsLoad();
   halInit();
   halSetBrightness(settings.brightness);
+  setCpuFrequencyMhz(160);
 
   time_t utc;
   if (halRtcRead(utc)) {
@@ -99,6 +102,7 @@ void setup() {
   }
   netInit();
   uiInit();
+  powerInit();
 }
 
 void loop() {
@@ -106,6 +110,8 @@ void loop() {
   runGesture();
   netLoop();
   uiTick();
-  lv_timer_handler();
-  delay(2);
+  uint32_t next = lv_timer_handler();
+  powerIdle(uiNextEventMs());
+  bool animating = halScreenOn() && uiTimerState() != TimerState::Idle;
+  delay(constrain(next, 2u, animating ? 4u : halScreenOn() ? 15u : 60u));
 }

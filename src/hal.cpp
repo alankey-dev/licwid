@@ -355,9 +355,10 @@ void halInit() {
   hasPmu = pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, PIN_I2C_SDA, PIN_I2C_SCL);
   if (hasPmu) {
     pmu.enableBattDetection();
-    pmu.enableVbusVoltageMeasure();
     pmu.enableBattVoltageMeasure();
-    pmu.enableSystemVoltageMeasure();
+    pmu.disableSystemVoltageMeasure();
+    pmu.disableVbusVoltageMeasure();
+    pmu.disableTSPinMeasure();
     pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ);
     pmu.clearIrqStatus();
     pmu.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ | XPOWERS_AXP2101_PKEY_LONG_IRQ);

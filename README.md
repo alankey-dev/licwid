@@ -156,6 +156,12 @@ curl -X POST http://licwid.local/api/timer -d '{"action":"start","seconds":600}'
 
 </details>
 
+## Power modes, Wi-Fi and scene objects
+
+- **Power modes.** Normal, Battery saver and Ultra low power (tap the status bar, then Power, or use the web Power page). Modes lower the CPU clock, frame rate, brightness and liquid brightness, shorten screen timeouts, and let Wi-Fi sleep when unused on battery. Ultra also switches the screen off while timing and light-sleeps between wake-ups. Auto saver steps down at 20% and 8% when not charging.
+- **Wi-Fi on/off and join.** Turn Wi-Fi off from the device (status bar, Wi-Fi) or the web Wi-Fi page. On the device, Join scans for networks and offers an on-screen keyboard for the password.
+- **Scene objects.** The Look page adds one object that floats (duck, dinghy, pirate ship, bottle, row boat, yacht, surfboard, big ship, flamingo ring) and one that swims (fish, shark, submarine, jellyfish). Preview sprites on a PC with `tools/sprite_sheet.cpp`.
+
 ## Child lock
 
 Turn it on in quick settings (you choose a 4-digit PIN the first time) or on the web page.

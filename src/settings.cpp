@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "sprites.h"
 #include <Preferences.h>
 
 Settings settings;
@@ -42,6 +43,11 @@ void settingsLoad() {
   s.theme.liquid = prefs.getULong("tlq", s.theme.liquid);
   s.theme.accent = prefs.getULong("tac", s.theme.accent);
   s.lastSeconds = prefs.getUInt("last32", prefs.getUShort("last", s.lastSeconds));
+  s.netEnabled = prefs.getBool("net", s.netEnabled);
+  s.floater = prefs.getUChar("flt", s.floater);
+  s.swimmer = prefs.getUChar("swm", s.swimmer);
+  s.powerMode = prefs.getUChar("pmode", s.powerMode);
+  s.autoSaver = prefs.getBool("asave", s.autoSaver);
   s.childLock = prefs.getBool("lock", s.childLock);
   s.pin = prefs.getString("pin", s.pin);
   prefs.end();
@@ -71,6 +77,11 @@ void settingsSave() {
   prefs.putULong("tlq", s.theme.liquid);
   prefs.putULong("tac", s.theme.accent);
   prefs.putUInt("last32", s.lastSeconds);
+  prefs.putBool("net", s.netEnabled);
+  prefs.putUChar("flt", s.floater);
+  prefs.putUChar("swm", s.swimmer);
+  prefs.putUChar("pmode", s.powerMode);
+  prefs.putBool("asave", s.autoSaver);
   prefs.putBool("lock", s.childLock);
   prefs.putString("pin", s.pin);
   prefs.end();
@@ -101,6 +112,15 @@ void settingsToJson(JsonDocument &doc) {
   doc["batteryPercent"] = s.batteryPercent;
   JsonArray p = doc["presets"].to<JsonArray>();
   for (auto v : s.presets) p.add(v);
+  doc["netEnabled"] = s.netEnabled;
+  doc["floater"] = s.floater;
+  doc["swimmer"] = s.swimmer;
+  doc["powerMode"] = s.powerMode;
+  doc["autoSaver"] = s.autoSaver;
+  JsonArray fl = doc["floaters"].to<JsonArray>();
+  for (int i = 0; i < FLOATER_COUNT; i++) fl.add(FLOATER_NAMES[i]);
+  JsonArray sw = doc["swimmers"].to<JsonArray>();
+  for (int i = 0; i < SWIMMER_COUNT; i++) sw.add(SWIMMER_NAMES[i]);
   doc["childLock"] = s.childLock;
   doc["hasPin"] = s.pin.length() == 4;
   doc["sound"] = s.sound;
@@ -180,6 +200,11 @@ uint32_t settingsFromJson(const JsonDocument &doc) {
     s.childLock = doc["childLock"].as<bool>() && s.pin.length() == 4;
     ch |= CH_LOCK;
   }
+  if (doc["netEnabled"].is<bool>()) { s.netEnabled = doc["netEnabled"]; ch |= CH_NET; }
+  if (doc["floater"].is<int>()) { s.floater = constrain(doc["floater"].as<int>(), 0, FLOATER_COUNT - 1); ch |= CH_SCENE; }
+  if (doc["swimmer"].is<int>()) { s.swimmer = constrain(doc["swimmer"].as<int>(), 0, SWIMMER_COUNT - 1); ch |= CH_SCENE; }
+  if (doc["powerMode"].is<int>()) { s.powerMode = constrain(doc["powerMode"].as<int>(), 0, 2); ch |= CH_MODE; }
+  if (doc["autoSaver"].is<bool>()) { s.autoSaver = doc["autoSaver"]; ch |= CH_MODE; }
   if (doc["sound"].is<bool>()) { s.sound = doc["sound"]; ch |= CH_SOUND; }
   if (doc["volume"].is<int>()) { s.volume = constrain(doc["volume"].as<int>(), 0, 100); ch |= CH_SOUND; }
   if (doc["alarmSecs"].is<int>()) s.alarmSecs = constrain(doc["alarmSecs"].as<int>(), 1, 60);
