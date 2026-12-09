@@ -81,10 +81,10 @@ PlatformIO downloads the toolchain and libraries on the first build. If more tha
 
 ### First run
 
-1. With no Wi-Fi saved, the timer opens its own network called `LiquidTimer-XXXX` with the password `liquidtimer`.
+1. With no Wi-Fi saved, the timer opens its own network called `Licwid-XXXX` with the password `licwidtimer`.
 2. Join it from a phone or laptop. The settings page should open by itself; if not, browse to <http://192.168.4.1>.
 3. Under **Wi-Fi**, scan, pick your network and save.
-4. Once connected, the page is at <http://liquidtimer.local> or the IP address shown under **Network** in quick settings.
+4. Once connected, the page is at <http://licwid.local> or the IP address shown under **Network** in quick settings.
 
 The clock is set over NTP once the board is online. You can also press **Use this device's time** on the web page.
 
@@ -151,7 +151,7 @@ The settings page is served by the board itself and needs no app or account.
 | `POST` | `/api/reboot` | | Restart |
 
 ```bash
-curl -X POST http://liquidtimer.local/api/timer -d '{"action":"start","seconds":600}'
+curl -X POST http://licwid.local/api/timer -d '{"action":"start","seconds":600}'
 ```
 
 </details>

@@ -13,7 +13,7 @@
 static WebServer server(80);
 static DNSServer dns;
 static String apName;
-static const char *AP_PASS = "liquidtimer";
+static const char *AP_PASS = "licwidtimer";
 static bool apOn, mdnsOn;
 static uint32_t lostSince, connectStarted;
 static volatile bool ntpSynced;
@@ -205,7 +205,7 @@ void netInit() {
   uint8_t mac[6];
   WiFi.macAddress(mac);
   char b[32];
-  snprintf(b, sizeof(b), "LiquidTimer-%02X%02X", mac[4], mac[5]);
+  snprintf(b, sizeof(b), "Licwid-%02X%02X", mac[4], mac[5]);
   apName = b;
 
   WiFi.persistent(false);

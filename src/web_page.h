@@ -4,7 +4,7 @@
 static const char WEB_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Liquid Timer</title>
+<title>Licwid Timer</title>
 <style>
 :root{--bg:#0b0d12;--card:#151922;--line:#232938;--text:#e9edf5;--dim:#8a93a6;--acc:#3fa9ff}
 *{box-sizing:border-box}
@@ -47,7 +47,7 @@ button.ghost{background:transparent;border:1px solid var(--line);color:var(--tex
 #toast.on{transform:translateX(-50%)}
 .val{min-width:44px;text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
 </style></head><body><main>
-<header><div class="drop"></div><div><h1>Liquid Timer</h1><div class="sub" id="hdr">connecting…</div></div></header>
+<header><div class="drop"></div><div><h1>Licwid Timer</h1><div class="sub" id="hdr">connecting…</div></div></header>
 
 <section><h2>Timer</h2>
 <div class="row"><div><div class="big" id="tRemain">--:--</div><div class="sub" id="tState">idle</div></div>

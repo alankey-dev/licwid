@@ -11,7 +11,7 @@ struct Theme {
 struct Settings {
   String wifiSsid;
   String wifiPass;
-  String hostname = "liquidtimer";
+  String hostname = "licwid";
   String tz = "GMT0BST,M3.5.0/1,M10.5.0";
   String tzName = "Europe/London";
   String ntpServer = "pool.ntp.org";

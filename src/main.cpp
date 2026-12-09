@@ -87,7 +87,7 @@ void setup() {
   Serial.begin(115200);
   Serial.setTxBufferSize(16384);
   delay(200);
-  Serial.println("\nLiquid Timer starting");
+  Serial.println("\nLicwid Timer starting");
   settingsLoad();
   halInit();
   halSetBrightness(settings.brightness);
