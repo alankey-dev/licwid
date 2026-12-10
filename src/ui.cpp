@@ -3,6 +3,7 @@
 #include "hal.h"
 #include "liquid.h"
 #include "net.h"
+#include "ota.h"
 #include "power.h"
 #include "settings.h"
 #include <lvgl.h>
@@ -235,7 +236,7 @@ static bool overlayOpen() {
   return false;
 }
 
-static void qsClose(lv_event_t *) {
+static void qsClose() {
   settingsSave();
   lv_obj_add_flag(qs, LV_OBJ_FLAG_HIDDEN);
 }
@@ -255,6 +256,21 @@ static void qsOpen() {
 static void sbarClicked(lv_event_t *) {
   if (adultOk()) qsOpen();
   else pinShow(PinMode::Verify, qsOpen);
+}
+
+static void swiped(lv_event_t *) {
+  lv_indev_t *indev = lv_indev_active();
+  lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+  bool open = !lv_obj_has_flag(qs, LV_OBJ_FLAG_HIDDEN);
+  if (dir == LV_DIR_TOP && open) qsClose();
+  else if (dir == LV_DIR_BOTTOM && !overlayOpen() && lv_obj_has_flag(pinView, LV_OBJ_FLAG_HIDDEN)) sbarClicked(nullptr);
+  else return;
+  lv_indev_wait_release(indev);
+}
+
+static void swipeable(lv_obj_t *o) {
+  lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_SCROLLABLE));
+  lv_obj_add_event_cb(o, swiped, LV_EVENT_GESTURE, nullptr);
 }
 
 static lv_obj_t *qsRow(lv_obj_t *parent, const char *text) {
@@ -532,6 +548,7 @@ static void buildQuickSettings() {
   lv_obj_set_flex_flow(qs, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(qs, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(qs, 10, 0);
+  swipeable(qs);
 
   lv_obj_t *row = qsRow(qs, "Alarm sound");
   qsSound = qsSwitch(row);
@@ -583,7 +600,6 @@ static void buildQuickSettings() {
     powerPaint();
     reveal(powerView);
   }, 100);
-  pillButton(btns, "Done", true, qsClose, 100);
 }
 
 static lv_obj_t *sbBat;
@@ -600,6 +616,7 @@ static void buildStatusBar() {
   lv_obj_set_style_text_color(sbar, lv_color_white(), 0);
   lv_obj_add_flag(sbar, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(sbar, sbarClicked, LV_EVENT_CLICKED, nullptr);
+  swipeable(sbar);
 
   lv_obj_t *row = lv_obj_create(sbar);
   lv_obj_remove_style_all(row);
@@ -863,7 +880,7 @@ static lv_obj_t *smallLabel(lv_obj_t *parent, const char *txt) {
 
 static void buildPicker() {
   scrPick = lv_obj_create(nullptr);
-  lv_obj_remove_flag(scrPick, LV_OBJ_FLAG_SCROLLABLE);
+  swipeable(scrPick);
 
   static String hrOpts, sixtyOpts;
   for (int i = 0; i < 24; i++) hrOpts += (i ? "\n" : "") + String(i < 10 ? "0" : "") + String(i);
@@ -1004,7 +1021,7 @@ static lv_obj_t *bar(lv_obj_t *parent, int x) {
 
 static void buildRun() {
   scrRun = lv_obj_create(nullptr);
-  lv_obj_remove_flag(scrRun, LV_OBJ_FLAG_SCROLLABLE);
+  swipeable(scrRun);
   lv_obj_add_flag(scrRun, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(scrRun, runScreenClicked, LV_EVENT_CLICKED, nullptr);
   liquidCreate(scrRun);
@@ -1353,6 +1370,7 @@ static void managePower(uint32_t now) {
     if (!screenOffAt) screenOffAt = now;
     uint16_t sleepS = powerSleepSecs();
     if (!timerActive && sleepS && now - screenOffAt >= sleepS * 1000UL) {
+      otaConfirm();
       settingsSave();
       halDeepSleep();
     }

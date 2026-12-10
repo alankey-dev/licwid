@@ -88,6 +88,18 @@ PlatformIO downloads the toolchain and libraries on the first build. If more tha
 
 The clock is set over NTP once the board is online. You can also press **Use this device's time** on the web page.
 
+### Update over Wi-Fi
+
+After one flash over USB, later builds can be installed over the network. The timer must be awake and on the same network. Its update code is under the Wi-Fi details: tap the status bar, then **Wi-Fi**.
+
+```bash
+LICWID_CODE=xxxxxxxx tools/ota.sh
+```
+
+Pass an IP address as an argument if `licwid.local` does not resolve. You can also upload `.pio/build/amoled175c/firmware.bin` from the web page under **Device**, **Firmware update**.
+
+New firmware that crashes or restarts within its first 15 seconds is rolled back to the previous version.
+
 ## Using it
 
 ### Touch
@@ -100,7 +112,8 @@ The clock is set over NTP once the board is online. You can also press **Use thi
 | **Start** | Start the time on the wheels |
 | Pause / stop icons | Pause, resume or stop a running timer |
 | Tap anywhere when the timer ends | Dismiss the alarm |
-| Tap the status bar | Open quick settings |
+| Swipe down, or tap the status bar | Open quick settings |
+| Swipe up on quick settings | Close it |
 
 ### Buttons
 
@@ -149,6 +162,7 @@ The settings page is served by the board itself and needs no app or account.
 | `POST` | `/api/timer` | `{"action": "start", "seconds": 300}` | `start`, `pause` or `stop` |
 | `POST` | `/api/alarm-test` | | Play the alarm |
 | `POST` | `/api/reboot` | | Restart |
+| `POST` | `/api/update` | Multipart firmware file, `X-Update-Code` header | Install new firmware |
 
 ```bash
 curl -X POST http://licwid.local/api/timer -d '{"action":"start","seconds":600}'
@@ -222,11 +236,13 @@ src/
   liquid.cpp     wave and bubble renderer
   ui.cpp         screens, picker, quick settings, child lock
   net.cpp        Wi-Fi, captive portal, NTP, web server
+  ota.cpp        firmware updates over Wi-Fi, rollback
   settings.cpp   stored settings and JSON
   web_page.h     the settings page
   fonts/         generated LVGL fonts
 tools/
   dev.py         serial automation and screenshots
+  ota.sh         build and install over Wi-Fi
 docs/            screenshots
 ```
 

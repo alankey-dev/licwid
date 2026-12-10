@@ -1,5 +1,6 @@
 #include "net.h"
 #include "hal.h"
+#include "ota.h"
 #include "power.h"
 #include "settings.h"
 #include "ui.h"
@@ -31,9 +32,9 @@ String netInfoText() {
   if (powerSleeping) return "Wi-Fi is asleep to save power";
   if (!radioOn) return "Wi-Fi is off";
   if (netConnected())
-    return "Wi-Fi: " + WiFi.SSID() + "\nhttp://" + WiFi.localIP().toString() + "\nhttp://" + settings.hostname + ".local";
+    return "Wi-Fi: " + WiFi.SSID() + "\nhttp://" + WiFi.localIP().toString() + "\nhttp://" + settings.hostname + ".local\nUpdate code: " + otaCode();
   if (settings.wifiSsid.length() && !apOn) return "Connecting to\n" + settings.wifiSsid + "...";
-  return "Join Wi-Fi \"" + apName + "\"\npassword: " + AP_PASS + "\nthen open http://192.168.4.1";
+  return "Join Wi-Fi \"" + apName + "\"\npassword: " + AP_PASS + "\nthen open http://192.168.4.1\nUpdate code: " + otaCode();
 }
 
 static void startAp() {
@@ -365,6 +366,7 @@ void netInit() {
     delay(300);
     ESP.restart();
   });
+  otaInit(server);
   server.onNotFound(handleNotFound);
   if (settings.netEnabled) radioStart();
   else WiFi.mode(WIFI_OFF);

@@ -38,7 +38,7 @@ h2{margin:28px 4px 10px;font-size:12px;font-weight:650;letter-spacing:.09em;text
 .hint{display:block;color:var(--dim);font-size:13px;line-height:1.4;margin-top:1px}
 .note{margin:10px 6px 0;color:var(--dim);font-size:13px}
 .note.warn{color:var(--warn)}
-input[type=text],input[type=password],input[type=number],input[type=datetime-local],select{width:100%;min-height:44px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);appearance:none}
+input[type=text],input[type=password],input[type=number],input[type=datetime-local],select{width:100%;min-height:44px;font-size:16px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);appearance:none}
 input[type=number]{width:96px;text-align:center;font-variant-numeric:tabular-nums}
 select{background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:34px}
 input[type=color]{width:52px;height:36px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--bg);cursor:pointer}
@@ -175,6 +175,10 @@ static const char PAGE_DEVICE_BODY[] PROGMEM = R"HTML(<header class="top"><div><
 <h2>Child lock</h2><div class="card">
 <div class="row"><div class="t"><b>Lock</b><span class="hint">A running timer can't be paused or stopped, and on-device settings need the PIN. Hold the padlock on the timer to enter it.</span></div><label class="sw"><input type="checkbox" id="childLock" role="switch"><i></i></label></div>
 <div class="row col"><div class="btns" style="flex-wrap:nowrap"><input type="password" id="pin" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" autocomplete="off" aria-label="PIN"><button class="btn ghost" id="savePin">Save PIN</button></div><span class="hint" id="pinState" style="margin:0"></span></div></div>
+<h2>Firmware update</h2><div class="card">
+<div class="row col"><b>Firmware file</b><input type="file" id="fw" accept=".bin"></div>
+<div class="row col"><b>Update code</b><input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Update code"><span class="hint" style="margin:0">Shown on the timer: tap the status bar, then Wi-Fi.</span></div>
+<div class="row"><span class="hint" id="fwState" role="status" style="margin:0"></span><button class="btn" id="install">Install</button></div></div>
 <h2>Restart</h2><div class="card"><div class="row"><div class="t"><b>Restart the timer</b><span class="hint">Stops any running timer.</span></div><button class="btn danger" id="reboot">Restart</button></div></div>
 )HTML";
 static const char PAGE_DEVICE_JS[] PROGMEM = R"HTML(<script>
@@ -185,9 +189,14 @@ function init(){onSettings();
  $('#clock24h').onchange=e=>save({clock24h:e.target.checked});$('#sound').onchange=e=>save({sound:e.target.checked});
  $('#volume').oninput=e=>{$('#volVal').textContent=e.target.value+'%';save({volume:+e.target.value},true)};
  $('#alarmSecs').onchange=e=>save({alarmSecs:+e.target.value});
- $('#childLock').onchange=e=>{const v=$('#pin').value;if(e.target.checked&&!S.hasPin&&!/^\d{4}$/.test(v)){e.target.checked=false;toast('Set a 4-digit PIN first');$('#pin').focus();return}const b={childLock:e.target.checked};if(/^\d{4}$/.test(v))b.pin=v;save(b)};
+ $('#childLock').onchange=e=>{const v=$('#pin').value;if(e.target.checked&&!S.hasPin&&!/^\d{4}$/.test(v)){e.target.checked=false;toast('Set a 4-digit PIN first');return}const b={childLock:e.target.checked};if(/^\d{4}$/.test(v))b.pin=v;save(b)};
  $('#savePin').onclick=()=>{const p=$('#pin').value;if(!/^\d{4}$/.test(p)){toast('PIN must be 4 digits');return}save({pin:p});$('#pin').value=''};
  $('#test').onclick=()=>api('/api/alarm-test',{}).then(()=>toast('Playing…'));
+ $('#install').onclick=()=>{const f=$('#fw').files[0],c=$('#code').value.trim().toLowerCase(),s=$('#fwState'),b=$('#install');if(!f||!c){toast('Choose a file and enter the code');return}
+  const x=new XMLHttpRequest(),d=new FormData();d.append('firmware',f);b.disabled=true;
+  x.upload.onprogress=e=>s.textContent='Uploading '+Math.round(e.loaded/e.total*100)+'%';
+  x.onload=()=>{b.disabled=false;s.textContent=x.responseText};x.onerror=()=>{b.disabled=false;s.textContent='Connection lost'};
+  x.open('POST','/api/update');x.setRequestHeader('X-Update-Code',c);x.send(d)};
  $('#reboot').onclick=()=>{if(confirm('Restart the timer?'))api('/api/reboot',{}).catch(()=>{}).then(()=>toast('Restarting…'))}}
 boot();
 </script></body></html>)HTML";
@@ -228,7 +237,7 @@ static const char PAGE_NET_JS[] PROGMEM = R"HTML(<script>
 function onSettings(){set($('#netEnabled'),S.netEnabled);set($('#ssid'),S.ssid);set($('#hostname'),S.hostname);$('#hostEx').textContent=S.hostname;$('#when').style.display=S.netEnabled?'':'none'}
 function onStatus(){const st=ST;$('#wifiState').textContent=({off:'Off',sleeping:'Asleep to save power. Touch the timer to wake it.',setup:'Setup network: '+(st.ap||''),connecting:'Connecting…',connected:'Connected to '+(S.ssid||'')+' ('+st.rssi+' dBm)'})[st.net]||'';$('#addr').textContent=st.connected?'http://'+st.ip:''}
 const bars=r=>{const n=r>-55?4:r>-65?3:r>-75?2:1;return '<span class="bars" aria-label="signal '+n+' of 4">'+[1,2,3,4].map(i=>`<i class="${i<=n?'on':''}" style="height:${3+i*3}px"></i>`).join('')+'</span>'};
-async function scan(refresh){const b=$('#scan');b.disabled=true;b.textContent='Scanning…';try{for(let i=0;i<20;i++){const r=await api('/api/scan'+(refresh&&i==0?'?refresh=1':''));if(r.networks){const l=$('#nets');l.innerHTML=r.networks.length?'':'<div class="empty">No networks found.</div>';r.networks.sort((a,c)=>c.rssi-a.rssi).forEach(n=>{const d=document.createElement('button');d.className='net';d.innerHTML=`<span>${esc(n.ssid)}</span><span style="display:flex;gap:10px;align-items:center;color:var(--dim)">${n.secure?'Secured':'Open'} ${bars(n.rssi)}</span>`;d.onclick=()=>{$('#ssid').value=n.ssid;$('#pass').focus()};l.appendChild(d)});if(!r.scanning)break}await new Promise(r=>setTimeout(r,700))}}catch(e){}b.disabled=false;b.textContent='Scan again'}
+async function scan(refresh){const b=$('#scan');b.disabled=true;b.textContent='Scanning…';try{for(let i=0;i<20;i++){const r=await api('/api/scan'+(refresh&&i==0?'?refresh=1':''));if(r.networks){const l=$('#nets');l.innerHTML=r.networks.length?'':'<div class="empty">No networks found.</div>';r.networks.sort((a,c)=>c.rssi-a.rssi).forEach(n=>{const d=document.createElement('button');d.className='net';d.innerHTML=`<span>${esc(n.ssid)}</span><span style="display:flex;gap:10px;align-items:center;color:var(--dim)">${n.secure?'Secured':'Open'} ${bars(n.rssi)}</span>`;d.onclick=()=>{$('#ssid').value=n.ssid;toast('Selected '+n.ssid)};l.appendChild(d)});if(!r.scanning)break}await new Promise(r=>setTimeout(r,700))}}catch(e){}b.disabled=false;b.textContent='Scan again'}
 function init(){onSettings();
  $('#netEnabled').onchange=e=>{if(!e.target.checked&&!confirm('Turn Wi-Fi off? This page will stop working until you turn it back on at the timer.')){e.target.checked=true;return}save({netEnabled:e.target.checked})};
  $('#scan').onclick=()=>scan(true);$('#showPass').onclick=e=>{const p=$('#pass');p.type=p.type=='password'?'text':'password';e.target.textContent=p.type=='password'?'Show':'Hide'};

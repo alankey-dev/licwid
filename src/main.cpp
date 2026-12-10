@@ -3,6 +3,7 @@
 #include <sys/time.h>
 #include "hal.h"
 #include "net.h"
+#include "ota.h"
 #include "power.h"
 #include "settings.h"
 #include "ui.h"
@@ -110,6 +111,7 @@ void loop() {
   runGesture();
   netLoop();
   uiTick();
+  if (millis() > 15000) otaConfirm();
   uint32_t next = lv_timer_handler();
   powerIdle(uiNextEventMs());
   bool animating = halScreenOn() && uiTimerState() != TimerState::Idle;
