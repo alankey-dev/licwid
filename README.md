@@ -90,7 +90,7 @@ The clock is set over NTP once the board is online. You can also press **Use thi
 
 ### Update over Wi-Fi
 
-After one flash over USB, later builds can be installed over the network. The timer must be awake and on the same network. Its update code is under the Wi-Fi details: tap the status bar, then **Wi-Fi**.
+After one flash over USB, later builds can be installed over the network. The timer must be awake and on the same network. Its update code is under the Wi-Fi details: tap the status bar, then **Settings**, **Wi-Fi**.
 
 ```bash
 LICWID_CODE=xxxxxxxx tools/ota.sh
@@ -112,8 +112,8 @@ New firmware that crashes or restarts within its first 15 seconds is rolled back
 | **Start** | Start the time on the wheels |
 | Pause / stop icons | Pause, resume or stop a running timer |
 | Tap anywhere when the timer ends | Dismiss the alarm |
-| Swipe down, or tap the status bar | Open quick settings |
-| Swipe up on quick settings | Close it |
+| Swipe down from the top, or tap the status bar | Open the panel: **Display**, **Sound** and **Settings** |
+| Swipe up from the bottom | Close the panel |
 
 ### Buttons
 
@@ -172,8 +172,8 @@ curl -X POST http://licwid.local/api/timer -d '{"action":"start","seconds":600}'
 
 ## Power modes, Wi-Fi and scene objects
 
-- **Power modes.** Normal, Battery saver and Ultra low power (tap the status bar, then Power, or use the web Power page). Modes lower the CPU clock, frame rate, brightness and liquid brightness, shorten screen timeouts, and let Wi-Fi sleep when unused on battery. Ultra also switches the screen off while timing and light-sleeps between wake-ups. Auto saver steps down at 20% and 8% when not charging.
-- **Wi-Fi on/off and join.** Turn Wi-Fi off from the device (status bar, Wi-Fi) or the web Wi-Fi page. On the device, Join scans for networks and offers an on-screen keyboard for the password.
+- **Power modes.** Normal, Battery saver and Ultra low power (tap the status bar, then Settings, Power, or use the web Power page). Modes lower the CPU clock, frame rate, brightness and liquid brightness, shorten screen timeouts, and let Wi-Fi sleep when unused on battery. Ultra also switches the screen off while timing and light-sleeps between wake-ups. Auto saver steps down at 20% and 8% when not charging.
+- **Wi-Fi on/off and join.** Turn Wi-Fi off from the device (status bar, Settings, Wi-Fi) or the web Wi-Fi page. On the device, Join scans for networks and offers an on-screen keyboard for the password.
 - **Scene objects.** The Look page adds one object that floats (duck, dinghy, pirate ship, bottle, row boat, yacht, surfboard, big ship, flamingo ring) and one that swims (fish, shark, submarine, jellyfish). Preview sprites on a PC with `tools/sprite_sheet.cpp`.
 
 ## Child lock

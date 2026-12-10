@@ -52,7 +52,7 @@ static int16_t lastX, lastY;
 static uint32_t lastSeen;
 static bool down;
 
-static void touchCb(lv_indev_t *, lv_indev_data_t *data) {
+static void readTouch(lv_indev_data_t *data) {
   int16_t x, y;
   if (injActive) {
     if (screenOff) {
@@ -83,6 +83,16 @@ static void touchCb(lv_indev_t *, lv_indev_data_t *data) {
   data->point.y = lastY;
 
   data->state = down && !screenOff ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static int16_t pressY;
+
+static void touchCb(lv_indev_t *, lv_indev_data_t *data) {
+  static bool wasPressed;
+  readTouch(data);
+  bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+  if (pressed && !wasPressed) pressY = data->point.y;
+  wasPressed = pressed;
 }
 
 void halTouchLog(bool on) { touchLog = on; }
@@ -221,6 +231,8 @@ void audioClick(uint8_t volume) {
   if (audioOk) esVolume(volume);
   xTaskNotifyGive(audioTask);
 }
+
+int16_t halPressY() { return pressY; }
 
 void halInject(bool pressed, int16_t x, int16_t y) {
   injX = x;

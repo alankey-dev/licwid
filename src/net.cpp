@@ -9,6 +9,7 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
+#include <esp_mac.h>
 #include <esp_sntp.h>
 #include <sys/time.h>
 
@@ -334,7 +335,7 @@ static void onNtpSync(struct timeval *) { ntpSynced = true; }
 
 void netInit() {
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
   char b[32];
   snprintf(b, sizeof(b), "Licwid-%02X%02X", mac[4], mac[5]);
   apName = b;

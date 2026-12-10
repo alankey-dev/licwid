@@ -177,7 +177,7 @@ static const char PAGE_DEVICE_BODY[] PROGMEM = R"HTML(<header class="top"><div><
 <div class="row col"><div class="btns" style="flex-wrap:nowrap"><input type="password" id="pin" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" autocomplete="off" aria-label="PIN"><button class="btn ghost" id="savePin">Save PIN</button></div><span class="hint" id="pinState" style="margin:0"></span></div></div>
 <h2>Firmware update</h2><div class="card">
 <div class="row col"><b>Firmware file</b><input type="file" id="fw" accept=".bin"></div>
-<div class="row col"><b>Update code</b><input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Update code"><span class="hint" style="margin:0">Shown on the timer: tap the status bar, then Wi-Fi.</span></div>
+<div class="row col"><b>Update code</b><input type="text" id="code" maxlength="8" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Update code"><span class="hint" style="margin:0">Shown on the timer: tap the status bar, then Settings, Wi-Fi.</span></div>
 <div class="row"><span class="hint" id="fwState" role="status" style="margin:0"></span><button class="btn" id="install">Install</button></div></div>
 <h2>Restart</h2><div class="card"><div class="row"><div class="t"><b>Restart the timer</b><span class="hint">Stops any running timer.</span></div><button class="btn danger" id="reboot">Restart</button></div></div>
 )HTML";
@@ -223,7 +223,7 @@ boot();
 
 static const char PAGE_NET_BODY[] PROGMEM = R"HTML(<header class="top"><div><h1>Wi-Fi</h1><p class="lede">Turn the radio off to save battery, or join a network.</p></div><span class="chip" id="chip"><i></i>…</span></header>
 <div class="card"><div class="row"><div class="t"><b>Wi-Fi</b><span class="hint" id="wifiState"></span></div><label class="sw"><input type="checkbox" id="netEnabled" role="switch"><i></i></label></div></div>
-<p class="note">When Wi-Fi is off this page can't be reached. Turn it back on from the timer: tap the status bar, then Wi-Fi.</p>
+<p class="note">When Wi-Fi is off this page can't be reached. Turn it back on from the timer: tap the status bar, then Settings, Wi-Fi.</p>
 <div id="when">
 <h2>Networks</h2><div class="card"><div class="nets" id="nets"><div class="empty">Scanning…</div></div><div class="row"><span></span><button class="btn ghost" id="scan">Scan again</button></div></div>
 <h2>Join</h2><div class="card">

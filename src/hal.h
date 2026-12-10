@@ -13,6 +13,7 @@ void halDeepSleep();
 enum class HalButton { None, BootShort, BootLong, PwrShort, PwrLong, Wake };
 HalButton halPollButtons();
 void halTouchLog(bool on);
+int16_t halPressY();  // where the current touch began
 
 struct Battery {
   int percent;

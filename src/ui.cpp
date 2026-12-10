@@ -228,7 +228,8 @@ static void buildPinPad() {
 }
 
 static lv_obj_t *qs, *qsSound, *qsVol, *qsBright, *qsBatPct, *qsLock, *netView, *netInfo;
-static lv_obj_t *overlays[6], *accentBtn[12], *accentSw[3];
+static const int MAX_OVERLAYS = 8, MAX_ACCENT_BTNS = 16;
+static lv_obj_t *overlays[MAX_OVERLAYS], *accentBtn[MAX_ACCENT_BTNS], *accentSw[3];
 static int overlayN, accentN, accentSwN;
 static bool overlayOpen() {
   for (int i = 0; i < overlayN; i++)
@@ -238,7 +239,7 @@ static bool overlayOpen() {
 
 static void qsClose() {
   settingsSave();
-  lv_obj_add_flag(qs, LV_OBJ_FLAG_HIDDEN);
+  for (int i = 0; i < overlayN; i++) lv_obj_add_flag(overlays[i], LV_OBJ_FLAG_HIDDEN);
 }
 
 static void qsOpen() {
@@ -261,11 +262,12 @@ static void sbarClicked(lv_event_t *) {
 static void swiped(lv_event_t *) {
   lv_indev_t *indev = lv_indev_active();
   lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-  bool open = !lv_obj_has_flag(qs, LV_OBJ_FLAG_HIDDEN);
-  if (dir == LV_DIR_TOP && open) qsClose();
-  else if (dir == LV_DIR_BOTTOM && !overlayOpen() && lv_obj_has_flag(pinView, LV_OBJ_FLAG_HIDDEN)) sbarClicked(nullptr);
-  else return;
+  if (dir != LV_DIR_TOP && dir != LV_DIR_BOTTOM) return;
+  // A vertical swipe is never a tap on whatever it started on.
   lv_indev_wait_release(indev);
+  if (!lv_obj_has_flag(pinView, LV_OBJ_FLAG_HIDDEN)) return;
+  if (dir == LV_DIR_TOP && overlayOpen() && halPressY() > LCD_H - 120) qsClose();
+  else if (dir == LV_DIR_BOTTOM && !overlayOpen() && halPressY() < 80) sbarClicked(nullptr);
 }
 
 static void swipeable(lv_obj_t *o) {
@@ -304,7 +306,7 @@ static lv_obj_t *pillButton(lv_obj_t *parent, const char *text, bool filled, lv_
   lv_obj_t *b = lv_button_create(parent);
   lv_obj_remove_style_all(b);
   lv_obj_set_size(b, w, 50);
-  if (filled && accentN < 12) accentBtn[accentN++] = b;
+  if (filled && accentN < MAX_ACCENT_BTNS) accentBtn[accentN++] = b;
   lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(b, filled ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   lv_obj_set_style_bg_color(b, lv_color_hex(0x3FA9FF), 0);
@@ -335,7 +337,7 @@ static lv_obj_t *makeOverlay() {
   lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(o, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(o, 12, 0);
-  if (overlayN < 6) overlays[overlayN++] = o;
+  if (overlayN < MAX_OVERLAYS) overlays[overlayN++] = o;
   return o;
 }
 
@@ -433,6 +435,7 @@ static void scanBegin() {
 
 static void buildNetworkView() {
   netView = makeOverlay();
+  swipeable(netView);
   heading(netView, "Wi-Fi");
   lv_obj_t *row = qsRow(netView, "Wi-Fi on");
   netSwitch = qsSwitch(row);
@@ -513,6 +516,7 @@ static void powerPaint() {
 
 static void buildPowerView() {
   powerView = makeOverlay();
+  swipeable(powerView);
   lv_obj_set_style_pad_row(powerView, 8, 0);
   heading(powerView, "Power mode");
   static const char *names[] = {"Normal", "Battery saver", "Ultra low power"};
@@ -538,44 +542,84 @@ static void buildPowerView() {
   pillButton(powerView, "Back", true, [](lv_event_t *) { hide(powerView); }, 140);
 }
 
-static void buildQuickSettings() {
-  qs = lv_obj_create(lv_layer_top());
-  overlays[overlayN++] = qs;
-  lv_obj_remove_style_all(qs);
-  lv_obj_set_size(qs, LCD_W, LCD_H);
-  lv_obj_set_style_bg_opa(qs, LV_OPA_COVER, 0);
-  lv_obj_add_flag(qs, (lv_obj_flag_t)(LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE));
-  lv_obj_set_flex_flow(qs, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(qs, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_row(qs, 10, 0);
-  swipeable(qs);
+static lv_obj_t *displayView, *soundView, *settingsView;
 
-  lv_obj_t *row = qsRow(qs, "Alarm sound");
-  qsSound = qsSwitch(row);
-  lv_obj_add_event_cb(qsSound, [](lv_event_t *) { settings.sound = lv_obj_has_state(qsSound, LV_STATE_CHECKED); },
-                      LV_EVENT_VALUE_CHANGED, nullptr);
+static void iconButton(lv_obj_t *parent, const char *symbol, const char *text, lv_obj_t **view) {
+  lv_obj_t *b = lv_button_create(parent);
+  lv_obj_remove_style_all(b);
+  lv_obj_set_size(b, 104, 128);
+  lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(b, 10, 0);
+  lv_obj_add_event_cb(b, [](lv_event_t *e) { reveal(*(lv_obj_t **)lv_event_get_user_data(e)); }, LV_EVENT_CLICKED, view);
 
-  qsRow(qs, "Volume");
-  qsVol = qsSlider(qs, 0, 100);
-  lv_obj_add_event_cb(qsVol, [](lv_event_t *) { settings.volume = lv_slider_get_value(qsVol); }, LV_EVENT_VALUE_CHANGED, nullptr);
+  lv_obj_t *circle = lv_obj_create(b);
+  lv_obj_remove_style_all(circle);
+  lv_obj_remove_flag(circle, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(circle, 88, 88);
+  lv_obj_set_style_radius(circle, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_opa(circle, LV_OPA_COVER, 0);
+  if (accentN < MAX_ACCENT_BTNS) accentBtn[accentN++] = circle;
+  lv_obj_t *icon = lv_label_create(circle);
+  lv_obj_set_style_text_font(icon, &lv_font_montserrat_32, 0);
+  lv_label_set_text(icon, symbol);
+  lv_obj_center(icon);
 
-  lv_obj_add_event_cb(qsVol, [](lv_event_t *) { audioStartAlarm(1, settings.volume); }, LV_EVENT_RELEASED, nullptr);
+  lv_obj_t *l = lv_label_create(b);
+  lv_obj_set_style_text_font(l, &font_status, 0);
+  lv_obj_set_style_text_color(l, lv_color_white(), 0);
+  lv_label_set_text(l, text);
+}
 
-  qsRow(qs, "Brightness");
-  qsBright = qsSlider(qs, 5, 255);
+static lv_obj_t *makePage(const char *title) {
+  lv_obj_t *v = makeOverlay();
+  swipeable(v);
+  heading(v, title);
+  return v;
+}
+
+static void backButton(lv_obj_t *page) {
+  pillButton(page, "Back", true, [](lv_event_t *e) { hide(lv_obj_get_parent(lv_event_get_current_target_obj(e))); }, 140);
+}
+
+static void buildDisplayPage() {
+  lv_obj_t *v = displayView = makePage("Display");
+  qsRow(v, "Brightness");
+  qsBright = qsSlider(v, 5, 255);
   lv_obj_add_event_cb(qsBright, [](lv_event_t *) {
     settings.brightness = lv_slider_get_value(qsBright);
     halSetBrightness(powerBrightness());
   }, LV_EVENT_VALUE_CHANGED, nullptr);
 
-  row = qsRow(qs, "Battery as %");
+  lv_obj_t *row = qsRow(v, "Battery as %");
   qsBatPct = qsSwitch(row);
   lv_obj_add_event_cb(qsBatPct, [](lv_event_t *) {
     settings.batteryPercent = lv_obj_has_state(qsBatPct, LV_STATE_CHECKED);
     uiRefreshStatus();
   }, LV_EVENT_VALUE_CHANGED, nullptr);
 
-  row = qsRow(qs, "Child lock");
+  backButton(v);
+}
+
+static void buildSoundPage() {
+  lv_obj_t *v = soundView = makePage("Sound");
+  lv_obj_t *row = qsRow(v, "Alarm sound");
+  qsSound = qsSwitch(row);
+  lv_obj_add_event_cb(qsSound, [](lv_event_t *) { settings.sound = lv_obj_has_state(qsSound, LV_STATE_CHECKED); },
+                      LV_EVENT_VALUE_CHANGED, nullptr);
+
+  qsRow(v, "Volume");
+  qsVol = qsSlider(v, 0, 100);
+  lv_obj_add_event_cb(qsVol, [](lv_event_t *) { settings.volume = lv_slider_get_value(qsVol); }, LV_EVENT_VALUE_CHANGED, nullptr);
+
+  lv_obj_add_event_cb(qsVol, [](lv_event_t *) { audioStartAlarm(1, settings.volume); }, LV_EVENT_RELEASED, nullptr);
+
+  backButton(v);
+}
+
+static void buildSettingsPage() {
+  lv_obj_t *v = settingsView = makePage("Settings");
+  lv_obj_t *row = qsRow(v, "Child lock");
   qsLock = qsSwitch(row);
   lv_obj_add_event_cb(qsLock, [](lv_event_t *) {
     bool on = lv_obj_has_state(qsLock, LV_STATE_CHECKED);
@@ -589,17 +633,32 @@ static void buildQuickSettings() {
     updateRunControls();
   }, LV_EVENT_VALUE_CHANGED, nullptr);
 
-  lv_obj_t *btns = lv_obj_create(qs);
-  lv_obj_remove_style_all(btns);
-  lv_obj_set_size(btns, 330, 56);
-  lv_obj_set_flex_flow(btns, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(btns, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_column(btns, 10, 0);
-  pillButton(btns, "Wi-Fi", false, netOpen, 100);
+  lv_obj_t *btns = buttonRow(v, 330);
+  pillButton(btns, "Wi-Fi", false, netOpen, 110);
   pillButton(btns, "Power", false, [](lv_event_t *) {
     powerPaint();
     reveal(powerView);
-  }, 100);
+  }, 110);
+  backButton(v);
+}
+
+static void buildQuickSettings() {
+  qs = lv_obj_create(lv_layer_top());
+  overlays[overlayN++] = qs;
+  lv_obj_remove_style_all(qs);
+  lv_obj_set_size(qs, LCD_W, LCD_H);
+  lv_obj_set_style_bg_opa(qs, LV_OPA_COVER, 0);
+  lv_obj_add_flag(qs, (lv_obj_flag_t)(LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_CLICKABLE));
+  lv_obj_set_flex_flow(qs, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(qs, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(qs, 10, 0);
+  swipeable(qs);
+
+  lv_obj_t *icons = buttonRow(qs, 360);
+  lv_obj_set_height(icons, 128);
+  iconButton(icons, LV_SYMBOL_EYE_OPEN, "Display", &displayView);
+  iconButton(icons, LV_SYMBOL_VOLUME_MAX, "Sound", &soundView);
+  iconButton(icons, LV_SYMBOL_SETTINGS, "Settings", &settingsView);
 }
 
 static lv_obj_t *sbBat;
@@ -1308,6 +1367,9 @@ void uiInit() {
   buildPicker();
   buildRun();
   buildQuickSettings();
+  buildDisplayPage();
+  buildSoundPage();
+  buildSettingsPage();
   buildNetworkView();
   buildPowerView();
   buildPinPad();
